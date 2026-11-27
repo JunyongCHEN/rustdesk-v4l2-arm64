@@ -1,5 +1,8 @@
 name: Build RustDesk 1.4.9 ARM64 V4L2M2M ENCODE
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -236,3 +239,10 @@ jobs:
           path: rustdesk/*v4l2m2m-enc-aarch64.deb
           if-no-files-found: error
 
+      - name: Publish deb as release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: RustDesk 1.4.9 ARM64 V4L2M2M ENCODE #${{ github.run_number }}
+          prerelease: true
+          files: rustdesk/*v4l2m2m-enc-aarch64.deb
