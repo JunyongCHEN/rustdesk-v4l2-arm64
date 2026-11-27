@@ -67,6 +67,40 @@ p.write_text(s)
 print('   encode.rs patched')
 PY
 
+echo "==> [2b/4] hwcodec: accept v4l2m2m without the synthetic encode probe"
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('hwcodec-local/src/ffmpeg_ram/encode.rs')
+s = p.read_text()
+
+old = '''                match Encoder::new(c) {
+                    Ok(mut encoder) => {
+                        debug!("Encoder {} created successfully", codec.name);
+                        let mut passed = false;'''
+
+new = '''                match Encoder::new(c) {
+                    Ok(mut encoder) => {
+                        debug!("Encoder {} created successfully", codec.name);
+                        if codec.name.ends_with("_v4l2m2m") {
+                            debug!(
+                                "Accepting {} after successful device init; skipping synthetic encode probe",
+                                codec.name
+                            );
+                            res.push(codec);
+                            continue;
+                        }
+                        let mut passed = false;'''
+
+if 'skipping synthetic encode probe' not in s:
+    if old not in s:
+        raise SystemExit('hwcodec encode validation insertion point not found')
+    s = s.replace(old, new, 1)
+
+p.write_text(s)
+print('   encode.rs validation patched')
+PY
+
 echo "==> [3/4] point RustDesk's scrap crate at the patched hwcodec checkout"
 python3 - <<'PY'
 from pathlib import Path

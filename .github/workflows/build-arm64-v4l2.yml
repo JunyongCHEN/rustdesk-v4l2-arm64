@@ -2,13 +2,6 @@ name: Build RustDesk 1.4.9 ARM64 V4L2M2M
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/build-arm64-v4l2.yml'
-      - 'scripts/**'
-      - 'patches/**'
-      - 'README.md'
 
 env:
   RUSTDESK_COMMIT: 6c578292e
