@@ -9,6 +9,7 @@ on:
     branches: [ main ]
     paths:
       - '.github/workflows/build-arm64-v4l2.yml'
+      - '.github/workflows/build-arm64-v4l2-encode.yml'
       - 'scripts/**'
       - 'patches/**'
       - 'README.md'
