@@ -200,6 +200,48 @@ if 'feed the frame again until output appears' not in s:
 p.write_text(s)
 print('   hwcodec.rs encode_to_message warmup patched')
 PY
+echo "==> [2e/4] diagnostics: dump first frames + key flags"
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('libs/scrap/src/common/hwcodec.rs')
+s = p.read_text()
+
+marker = '''        if frames.len() > 0 {'''
+insert = '''        if self.config.name.contains("v4l2m2m") {
+            use std::io::Write;
+            static DUMPED: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let n = DUMPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n < 10 {
+                log::info!(
+                    "H264DUMP #{} frames={} keys={:?} sizes={:?}",
+                    n,
+                    frames.len(),
+                    frames.iter().map(|f| f.key).collect::<Vec<_>>(),
+                    frames.iter().map(|f| f.data.len()).collect::<Vec<_>>()
+                );
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/h264dump.bin")
+                {
+                    for fr in &frames {
+                        let _ = f.write_all(&fr.data);
+                    }
+                }
+            }
+        }
+
+        if frames.len() > 0 {'''
+
+if 'H264DUMP' not in s:
+    if marker not in s:
+        raise SystemExit('frames.len marker not found')
+    s = s.replace(marker, insert, 1)
+p.write_text(s)
+print('   diagnostics patched')
+PY
 echo "==> [3/4] point RustDesk's scrap crate at the patched hwcodec checkout"
 python3 - <<'PY'
 from pathlib import Path
