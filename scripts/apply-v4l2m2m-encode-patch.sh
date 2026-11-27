@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Enable the V4L2 M2M *encoder* (h264_v4l2m2m) in RustDesk's bundled FFmpeg and hwcodec.
+# Derived from freezed23/rustdesk-v4l2-arm64, which only patches the decoder path.
+set -euo pipefail
+
+RUSTDESK_DIR="${1:-rustdesk}"
+HWCODEC_COMMIT="778df1f99597722473b29443bac22ae6c23946fe"
+
+cd "$RUSTDESK_DIR"
+
+echo "==> [1/4] FFmpeg portfile: enable v4l2-m2m framework + h264_v4l2m2m encoder"
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('res/vcpkg/ffmpeg/portfile.cmake')
+s = p.read_text()
+
+if '--disable-v4l2-m2m' in s:
+    s = s.replace('--disable-v4l2-m2m \\\n', '--enable-v4l2-m2m \\\n', 1)
+elif '--enable-v4l2-m2m' not in s:
+    raise SystemExit('v4l2-m2m flag not found in portfile.cmake')
+
+if 'h264_v4l2m2m' not in s:
+    needle = '--enable-encoder=h264_vaapi \\\n'
+    if needle not in s:
+        raise SystemExit('vaapi encoder insertion point not found')
+    s = s.replace(needle, needle + '--enable-encoder=h264_v4l2m2m \\\n', 1)
+
+p.write_text(s)
+print('   portfile.cmake patched')
+PY
+
+echo "==> [2/4] hwcodec: register h264_v4l2m2m as a Linux/aarch64 encoder"
+rm -rf hwcodec-local
+git clone --recursive https://github.com/rustdesk-org/hwcodec.git hwcodec-local
+git -C hwcodec-local checkout "$HWCODEC_COMMIT"
+git -C hwcodec-local submodule update --init --recursive
+
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('hwcodec-local/src/ffmpeg_ram/encode.rs')
+s = p.read_text()
+
+marker = '''            #[cfg(target_os = "linux")]
+            {
+                codecs.push(CodecInfo {
+                    name: "h264_vaapi".to_owned(),'''
+
+insert = '''            #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+            {
+                codecs.push(CodecInfo {
+                    name: "h264_v4l2m2m".to_owned(),
+                    format: H264,
+                    priority: Priority::Best as _,
+                    ..Default::default()
+                });
+            }
+'''
+
+if 'h264_v4l2m2m' not in s:
+    if marker not in s:
+        raise SystemExit('hwcodec encode.rs insertion point not found')
+    s = s.replace(marker, insert + marker, 1)
+
+p.write_text(s)
+print('   encode.rs patched')
+PY
+
+echo "==> [3/4] point RustDesk's scrap crate at the patched hwcodec checkout"
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('libs/scrap/Cargo.toml')
+s = p.read_text()
+old = '''[dependencies.hwcodec]
+git = "https://github.com/rustdesk-org/hwcodec"
+optional = true
+'''
+new = '''[dependencies.hwcodec]
+path = "../../hwcodec-local"
+optional = true
+'''
+if old not in s:
+    raise SystemExit('hwcodec dependency block not found in libs/scrap/Cargo.toml')
+p.write_text(s.replace(old, new, 1))
+print('   Cargo.toml patched')
+PY
+
+echo "==> [4/4] refresh lockfile so the local hwcodec is used"
+cargo update -p hwcodec || true
+
+echo '===== V4L2M2M ENCODE PATCH SUMMARY ====='
+grep -nE 'v4l2-m2m|h264_v4l2m2m' res/vcpkg/ffmpeg/portfile.cmake || true
+grep -nE 'h264_v4l2m2m' hwcodec-local/src/ffmpeg_ram/encode.rs || true
+grep -A3 '\[dependencies.hwcodec\]' libs/scrap/Cargo.toml || true
+echo "done"
