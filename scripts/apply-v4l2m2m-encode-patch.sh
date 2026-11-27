@@ -145,6 +145,61 @@ if 'if encoder.is_hardware() {\n                9' not in s:
 p.write_text(s)
 print('   video_service.rs max_fail_times patched')
 PY
+echo "==> [2d/4] RustDesk: retry buffered encoder until a packet comes out"
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path('libs/scrap/src/common/hwcodec.rs')
+s = p.read_text()
+
+old = '''    fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {
+        let mut vf = VideoFrame::new();
+        let mut frames = Vec::new();
+        for frame in self
+            .encode(input.yuv()?, ms)
+            .with_context(|| "Failed to encode")?
+        {
+            frames.push(EncodedVideoFrame {
+                data: Bytes::from(frame.data),
+                pts: frame.pts,
+                key: frame.key == 1,
+                ..Default::default()
+            });
+        }'''
+
+new = '''    fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {
+        let mut vf = VideoFrame::new();
+        let mut frames = Vec::new();
+        let yuv = input.yuv()?;
+        // Buffered hardware encoders (V4L2 M2M) return no packet on the first frames
+        // while the pipeline fills up; feed the frame again until output appears.
+        let mut attempts = 0;
+        loop {
+            let encoded = self.encode(yuv, ms).with_context(|| "Failed to encode")?;
+            if !encoded.is_empty() {
+                for frame in encoded {
+                    frames.push(EncodedVideoFrame {
+                        data: Bytes::from(frame.data),
+                        pts: frame.pts,
+                        key: frame.key == 1,
+                        ..Default::default()
+                    });
+                }
+                break;
+            }
+            attempts += 1;
+            if attempts >= 4 {
+                break;
+            }
+        }'''
+
+if 'feed the frame again until output appears' not in s:
+    if old not in s:
+        raise SystemExit('encode_to_message block not found')
+    s = s.replace(old, new, 1)
+p.write_text(s)
+print('   hwcodec.rs encode_to_message warmup patched')
+PY
 echo "==> [3/4] point RustDesk's scrap crate at the patched hwcodec checkout"
 python3 - <<'PY'
 from pathlib import Path
