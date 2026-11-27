@@ -101,6 +101,50 @@ p.write_text(s)
 print('   encode.rs validation patched')
 PY
 
+echo "==> [2c/4] RustDesk: treat v4l2m2m as a buffered encoder (tolerate warmup frames)"
+python3 - <<'PY'
+from pathlib import Path
+
+# 1) latency_free(): v4l2m2m is NOT latency free -> RustDesk retries instead of switching
+p = Path('libs/scrap/src/common/hwcodec.rs')
+s = p.read_text()
+old = '''    fn latency_free(&self) -> bool {
+        ["mediacodec", "videotoolbox"]
+            .iter()
+            .all(|&x| !self.config.name.contains(x))
+    }'''
+new = '''    fn latency_free(&self) -> bool {
+        ["mediacodec", "videotoolbox", "v4l2m2m"]
+            .iter()
+            .all(|&x| !self.config.name.contains(x))
+    }'''
+if 'v4l2m2m' not in s.split('fn latency_free')[1][:400]:
+    if old not in s:
+        raise SystemExit('latency_free block not found')
+    s = s.replace(old, new, 1)
+p.write_text(s)
+print('   hwcodec.rs latency_free patched')
+
+# 2) give hardware encoders more warmup retries before switching
+p = Path('src/server/video_service.rs')
+s = p.read_text()
+old = '''            let max_fail_times = if cfg!(target_os = "android") && encoder.is_hardware() {
+                9
+            } else {
+                3
+            };'''
+new = '''            let max_fail_times = if encoder.is_hardware() {
+                9
+            } else {
+                3
+            };'''
+if 'if encoder.is_hardware() {\n                9' not in s:
+    if old not in s:
+        raise SystemExit('max_fail_times block not found')
+    s = s.replace(old, new, 1)
+p.write_text(s)
+print('   video_service.rs max_fail_times patched')
+PY
 echo "==> [3/4] point RustDesk's scrap crate at the patched hwcodec checkout"
 python3 - <<'PY'
 from pathlib import Path
